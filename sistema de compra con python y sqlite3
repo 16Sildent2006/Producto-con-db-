@@ -1,0 +1,338 @@
+#sitema de gestion de datos 
+#tener descargado la libreria tkinder, simpledialog
+#sto es una beta espero que lo disfrutes :D
+
+import tkinter as tk
+from tkinter import ttk, messagebox, simpledialog
+import sqlite3 as sql
+BASE_DE_DATOS = "inventario.db"
+def conectar_db():
+    """Conecta a la base de datos SQLite3."""
+    try:
+        conexion = sql.connect(BASE_DE_DATOS)
+        return conexion
+    except sql.Error as e:
+        messagebox.showerror("Error de DB", f"No se pudo conectar a la base de datos: {e}")
+        return None
+def crear_tabla():
+    """Crea la tabla 'producto' si no existe y añade columna codigo_producto si falta."""
+    conexion = conectar_db()
+    if conexion:
+        cursor = conexion.cursor()
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS producto (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                nombre_producto TEXT NOT NULL,
+                precio REAL,
+                stock INTEGER,
+                distribuidor TEXT,
+                marca TEXT
+            )
+        """)
+        # comprobar si la columna codigo_producto existe; si no, añadirla
+        cursor.execute("PRAGMA table_info(producto)")
+        cols = [row[1] for row in cursor.fetchall()]  # row[1] es nombre de la columna
+        if "codigo_producto" not in cols:
+            cursor.execute("ALTER TABLE producto ADD COLUMN codigo_producto TEXT")
+        conexion.commit()
+        conexion.close()
+
+crear_tabla()
+
+def guardar_datos():
+    """Guarda los datos del producto en la base de datos."""
+    nombre = campo_producto.get()
+    precio_str = campo_precio.get()
+    stock_str = campo_stock.get()
+    codigo = campo_codigo.get()
+    distribuidor = campo_distribuidor.get()
+    marca = campo_marca.get()
+
+    if not nombre or not precio_str or not stock_str or not distribuidor or not marca or not codigo:
+        messagebox.showwarning("Advertencia", "Rellene todos los campos.")
+        return
+    try:
+        precio = float(precio_str)
+        stock = int(stock_str)
+    except ValueError:
+        messagebox.showerror("Error de Datos", "Precio y Stock deben ser números válidos.")
+        return
+
+    conexion = conectar_db()
+    if conexion:
+        cursor = conexion.cursor()
+        cursor.execute("""
+            INSERT INTO producto (nombre_producto, precio, stock, distribuidor, marca, codigo_producto)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """, (nombre, precio, stock, distribuidor, marca, codigo))
+        conexion.commit()
+        conexion.close()
+        messagebox.showinfo("Éxito", "Producto guardado correctamente.")
+        clean()
+
+def mostrar_datos():
+    """Muestra los datos almacenados en la base de datos."""
+    conexion = conectar_db()
+    if conexion:
+        cursor = conexion.cursor()
+        cursor.execute("SELECT nombre_producto, precio, stock, distribuidor, marca, codigo_producto FROM producto")
+        registros = cursor.fetchall()
+        conexion.close()
+        if not registros:
+            messagebox.showinfo("Información", "No hay productos almacenados.")
+            return
+        ventana_mostrar = tk.Toplevel()
+        ventana_mostrar.config(bg="#141313")
+        ventana_mostrar.title("Datos de Productos")
+        columnas = ("Producto", "Precio", "Stock", "Distribuidor", "Marca", "Código")
+
+        style = ttk.Style()
+        style.theme_use("default")
+        style.configure("Custom.Treeview",
+                        background="#2b2b2b",
+                        fieldbackground="#2b2b2b",
+                        foreground="white")
+        style.configure("Custom.Treeview.Heading",
+                        background="#3a3a3a",
+                        foreground="white")
+        style.map("Custom.Treeview",
+                  background=[("selected", "#d317ca")])
+
+        # Frame contenedor para Treeview + scrollbars
+        table_frame = tk.Frame(ventana_mostrar, bg=ventana_mostrar.cget("bg"))
+        table_frame.pack(fill="both", expand=True, padx=10, pady=10)
+
+        tabla = ttk.Treeview(table_frame, columns=columnas, show="headings", style="Custom.Treeview")
+        vsb = ttk.Scrollbar(table_frame, orient="vertical", command=tabla.yview)
+        hsb = ttk.Scrollbar(table_frame, orient="horizontal", command=tabla.xview)
+        tabla.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
+
+        # layout con grid para que la tabla crezca con la ventana
+        tabla.grid(row=0, column=0, sticky="nsew")
+        vsb.grid(row=0, column=1, sticky="ns")
+        hsb.grid(row=1, column=0, sticky="ew")
+        table_frame.grid_rowconfigure(0, weight=1)
+        table_frame.grid_columnconfigure(0, weight=1)
+
+        for col in columnas:
+            tabla.heading(col, text=col)
+            tabla.column(col, anchor="center", minwidth=80, stretch=True)
+
+        tabla.tag_configure("evenrow", background="#272727")
+        tabla.tag_configure("oddrow", background="#222222")
+
+        for i, registro in enumerate(registros):
+            tag = "evenrow" if i % 2 == 0 else "oddrow"
+            tabla.insert("", tk.END, values=registro, tags=(tag,))
+
+        botones_frames = tk.Frame(ventana_mostrar, bg=ventana_mostrar.cget("bg"))
+        botones_frames.pack(side=tk.BOTTOM, pady=10)
+
+        boton_eliminar = tk.Button(botones_frames, text="Eliminar Producto Seleccionado",
+                                   command=lambda: eliminar_producto(tabla))
+        boton_eliminar.pack(side=tk.LEFT, padx=5)
+
+        # entrada para eliminar por código (ahora dentro de la ventana de visualización)
+        tk.Label(botones_frames, text="Código:", bg=ventana_mostrar.cget("bg"), fg="white").pack(side=tk.LEFT, padx=(10,2))
+        codigo_entry = ttk.Entry(botones_frames, width=12)
+        codigo_entry.pack(side=tk.LEFT, padx=2)
+
+        boton_codigo = tk.Button(botones_frames, text="Eliminar por Código",
+                                 command=lambda: eliminar_producto_por_codigo(codigo_entry.get(), tabla))
+        boton_codigo.pack(side=tk.LEFT, padx=5)
+        boton_vender = tk.Button(botones_frames, text="Vender Producto",
+                                 command=lambda: vender_productos())
+        boton_vender.pack(side=tk.LEFT, padx=5)
+
+        boton_salir = tk.Button(botones_frames, text="Salir", command=ventana_mostrar.destroy)
+        boton_salir.pack(side=tk.LEFT, padx=5)
+#eliminar por cursor
+def eliminar_producto(tabla):
+    """Elimina el producto seleccionado de la base de datos y de la tabla."""
+    seleccion = tabla.selection()
+    if not seleccion:
+        messagebox.showwarning("Advertencia", "Seleccione un producto para eliminar.")
+        return
+    item = tabla.item(seleccion[0])
+    nombre_producto = item['values'][0]
+
+    conexion = conectar_db()
+    if conexion:
+        cursor = conexion.cursor()
+        cursor.execute("DELETE FROM producto WHERE nombre_producto = ?", (nombre_producto,))
+        conexion.commit()
+        conexion.close()
+        tabla.delete(seleccion[0])
+        messagebox.showinfo("Éxito", f"Producto '{nombre_producto}' eliminado correctamente.")
+#eliminar por codigo
+def eliminar_producto_por_codigo(codigo, tabla=None):
+    """Elimina el producto con el código dado de la base de datos. Si se pasa 'tabla', también elimina la fila mostrada."""
+    if not codigo:
+        messagebox.showwarning("Advertencia", "Ingrese un código para eliminar.")
+        return
+    conexion = conectar_db()
+    if conexion:
+        cursor = conexion.cursor()
+        cursor.execute("DELETE FROM producto WHERE codigo_producto = ?", (codigo,))
+        cambios = conexion.total_changes
+        conexion.commit()
+        conexion.close()
+        if cambios > 0:
+            # actualizar vista en la tabla si se pasó
+            if tabla:
+                for item in tabla.get_children():
+                    vals = tabla.item(item)['values']
+                    if len(vals) >= 6 and str(vals[5]) == str(codigo):
+                        tabla.delete(item)
+            messagebox.showinfo("Éxito", f"Producto con código '{codigo}' eliminado correctamente.")
+        else:
+            messagebox.showinfo("Información", f"No se encontró producto con código '{codigo}'.")
+
+#se utliza para limpiar campos con una funcion global
+def clean():
+
+    """Limpia los campos de entrada en la ventana de agregar producto."""
+    campo_producto.delete(0, tk.END)
+    campo_precio.delete(0, tk.END)
+    campo_stock.delete(0, tk.END)
+    campo_codigo.delete(0, tk.END)
+    campo_distribuidor.delete(0, tk.END)
+    campo_marca.delete(0, tk.END)
+
+def agregar_producto():
+    global campo_producto, campo_precio, campo_stock, campo_codigo, campo_distribuidor, campo_marca
+    ventana_agg = tk.Toplevel()
+    ventana_agg.title("Agregar Producto")
+    ventana_agg.geometry("400x400")
+    ventana_agg.config(bg="#141313")
+    interfaz_agg=[
+        ("Nombre del Producto:", "campo_producto",1),
+        ("Precio (USD):", "campo_precio",2),
+        ("Stock / cajas:", "campo_stock",3),
+        ("Código de Producto:", "campo_codigo",4),
+        ("Distribuidor:", "campo_distribuidor",5),
+        ("Marca:", "campo_marca",6),
+    ]
+    index_campos = {}
+    for etiqueta_texto, nombre_campo, fila in interfaz_agg:
+        etiqueta = ttk.Label(ventana_agg, text=etiqueta_texto, background="#141313", foreground="white")
+        etiqueta.grid(row=fila, column=0, sticky="w", padx=10, pady=5)
+        entrada = ttk.Entry(ventana_agg, width=30)
+        entrada.grid(row=fila, column=1, padx=10, pady=5)
+        index_campos[nombre_campo] = entrada
+    campo_producto = index_campos["campo_producto"]
+    campo_precio = index_campos["campo_precio"]
+    campo_stock = index_campos["campo_stock"]
+    campo_codigo = index_campos["campo_codigo"]
+    campo_distribuidor = index_campos["campo_distribuidor"]
+    campo_marca = index_campos["campo_marca"]
+    # Botón Guardar
+    # colocar los botones en un frame (usamos grid para el frame, dentro del frame se puede usar pack)
+    botones_frame = tk.Frame(ventana_agg, bg=ventana_agg.cget("bg"))
+    botones_frame.grid(row=7, column=0, columnspan=2, pady=15)
+    # Botones dentro del frame de botones
+    ttk.Button(botones_frame, text="Guardar", command=guardar_datos).pack(side=tk.TOP, fill="x", padx=20, pady=4, ipadx=10, ipady=4)
+    ttk.Button(botones_frame, text="Limpiar", command=clean).pack(side=tk.TOP, fill="x", padx=20, pady=4)
+    ttk.Button(botones_frame, text="Agregar Otro", command=lambda:[guardar_datos(), clean()]).pack(side=tk.TOP, fill="x", padx=20, pady=4, ipadx=10, ipady=4)
+    ttk.Button(botones_frame, text="Mostrar Inventario", command=mostrar_datos).pack(side=tk.TOP, fill="x", padx=20, pady=4, ipadx=10, ipady=4)
+    ttk.Button(botones_frame, text="Salir", command=ventana_agg.destroy).pack(side=tk.TOP, fill="x", padx=20, pady=4, ipadx=10, ipady=4)
+
+    clean()
+
+def vender_productos():
+    """Función para vender productos y actualizar el stock."""
+    codigo = simpledialog.askstring("Vender Producto", "Ingrese el código del producto a vender:")
+    if not codigo:
+        return
+    conexion = conectar_db()
+    if conexion:
+        cursor = conexion.cursor()
+        cursor.execute("SELECT nombre_producto, stock FROM producto WHERE codigo_producto = ?", (codigo,))
+        resultado = cursor.fetchone()
+        if not resultado:
+            messagebox.showerror("Error", f"No se encontró producto con código '{codigo}'.")
+            conexion.close()
+            return
+        nombre_producto, stock_actual = resultado
+        cantidad_str = simpledialog.askstring("Cantidad a Vender", f"Producto: {nombre_producto}\nStock Actual: {stock_actual}\nIngrese la cantidad a vender:")
+        if not cantidad_str:
+            conexion.close()
+            return
+        try:
+            cantidad_a_vender = int(cantidad_str)
+            if cantidad_a_vender <= 0:
+                raise ValueError
+        except ValueError:
+            messagebox.showerror("Error de Datos", "Ingrese una cantidad válida para vender.")
+            conexion.close()
+            return
+        if cantidad_a_vender > stock_actual:
+            messagebox.showerror("Error de Stock", f"No hay suficiente stock para vender {cantidad_a_vender} unidades.")
+            conexion.close()
+            return
+        nuevo_stock = stock_actual - cantidad_a_vender
+        cursor.execute("UPDATE producto SET stock = ? WHERE codigo_producto = ?", (nuevo_stock, codigo))
+        conexion.commit()
+        conexion.close()
+        messagebox.showinfo("Éxito", f"Se vendieron {cantidad_a_vender} unidades de '{nombre_producto}'. Nuevo stock: {nuevo_stock}.")
+
+def ventana():
+    global campo_producto, campo_precio, campo_stock, campo_codigo, campo_distribuidor, campo_marca
+    # Etiqueta y campo para Nombre del Producto
+    ventana = tk.Tk()
+    ventana.config(bg="#141313")
+    ventana.title("Gestión de Producto - Inventario de Tienda")
+    ventana.geometry("700x600")
+    try:
+        from PIL import Image, ImageTk
+        use_pil = True
+    except ImportError:
+        use_pil = False
+    img_path = r"seseren-hiiragi.gif"  # pon la ruta completa o relativa a este archivo
+    # Animar GIF (usa Pillow si está disponible)
+    label = tk.Label(ventana, bg=ventana.cget("bg"))
+    label.pack(padx=9, pady=9, fill=tk.BOTH, expand=True)
+    if use_pil:
+        from PIL import ImageSequence
+        img = Image.open(img_path)
+        frames = [ImageTk.PhotoImage(frame.copy().convert("RGBA")) for frame in ImageSequence.Iterator(img)]
+        duration = img.info.get("duration", 100)
+        def animate(idx=0):
+            frame = frames[idx]
+            label.config(image=frame)
+            label.image = frame
+            ventana.after(duration, animate, (idx + 1) % len(frames))
+        if frames:
+            animate()
+    else:
+        # Fallback sin Pillow: intentar leer los índices del GIF
+        frames = []
+        try:
+            i = 0
+            while True:
+                frames.append(tk.PhotoImage(file=img_path, format=f"gif -index {i}"))
+                i += 1
+        except Exception:
+            pass
+        def animate_fallback(idx=0):
+            if frames:
+                label.config(image=frames[idx])
+                label.image = frames[idx]
+                ventana.after(100, animate_fallback, (idx + 1) % len(frames))
+        if frames:
+            animate_fallback()
+     # Frame para botones en la parte inferior (mueve los botones hacia abajo)
+    botones_frame = tk.Frame(ventana, bg=ventana.cget("bg"))
+    botones_frame.pack(side=tk.BOTTOM, pady=20)
+     # Botón Ingresar Producto
+    mi_boton = ttk.Button(botones_frame, text="Ingresar Producto", command=agregar_producto)
+    mi_boton.pack(side=tk.LEFT, padx=6, ipadx=10, ipady=4)
+     # Botón Acceder al inventario
+    mi_boton2 = ttk.Button(botones_frame, text="Acceder al inventario", command=mostrar_datos)
+    mi_boton2.pack(side=tk.LEFT, padx=6, ipadx=10, ipady=4)
+     # Botón Salir
+    mi_botonsalir = ttk.Button(botones_frame, text="Salir", command=ventana.quit)
+    mi_botonsalir.pack(side=tk.LEFT, padx=6, ipadx=10, ipady=4)
+     # Iniciar el bucle principal de la ventana
+    ventana.mainloop()
+ventana()
